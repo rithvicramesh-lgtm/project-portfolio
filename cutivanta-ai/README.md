@@ -6,6 +6,6 @@ The rebuild's goals include reproducible training artifacts, dataset provenance 
 
 The included training bridge is a non-standalone code excerpt: it configures paths and settings for the earlier trainer and packages training artifacts. The legacy trainer, other modules, datasets and model weights are not included, so this is not a runnable model.
 
-The local rebuild includes Codex-assisted code. The contribution breakdown should be reviewed before external sharing.
+The local rebuild includes Codex-assisted code. The contribution breakdown has not been verified.
 
 [View the training bridge](train_legacy_baseline.py)
