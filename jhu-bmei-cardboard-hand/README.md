@@ -8,4 +8,4 @@ An initial physical check found that the middle and ring fingers malfunctioned a
 
 [Submitted poster](Ramesh_Device_Prototype_Poster-2.pdf)
 
-Draft summary based on the submitted poster; review before public sharing.
+Summary based on the submitted poster.
