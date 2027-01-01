@@ -12,4 +12,4 @@ Selected work in biomedical design, Python and machine learning. Each project pa
 
 [ClosetAssistant](jhu-arduino-closetassistant/) - an Arduino medicine-cabinet organization prototype documented in a JHU Biomedical Engineering Innovation design logbook.
 
-Draft for review before external sharing.
+
