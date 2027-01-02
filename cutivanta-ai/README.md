@@ -4,8 +4,6 @@ Cutivanta AI is a student-built research prototype for skin-lesion and skin-cond
 
 The rebuild's goals include reproducible training artifacts, dataset provenance and evaluation beyond aggregate accuracy. Dataset readiness is still pending, and this portfolio does not claim clinical readiness or model performance.
 
-The included training bridge is a non-standalone code excerpt: it configures paths and settings for the earlier trainer and packages training artifacts. The legacy trainer, other modules, datasets and model weights are not included, so this is not a runnable model.
 
-The local rebuild includes Codex-assisted code. The contribution breakdown has not been verified.
 
 [View the training bridge](train_legacy_baseline.py)
