@@ -4,7 +4,7 @@ Selected work in biomedical design, Python and machine learning. Each project pa
 
 ## Projects
 
-[Cutivanta AI](cutivanta-ai/) — a skin-lesion research prototype and a non-standalone training bridge excerpt from the Codex-assisted rebuild.
+[Cutivanta AI](cutivanta-ai/) — a skin-lesion image classification research project. Run the offline Python demo to train a classifier on synthetic images and verify a saved checkpoint.
 
 [Cardboard Hand for Wrist-Driven Shooting](jhu-bmei-cardboard-hand/) — a Johns Hopkins Biomedical Engineering Innovation design poster covering CAD and an initial physical check, with bench tests planned.
 
