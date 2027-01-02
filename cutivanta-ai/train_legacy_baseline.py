@@ -1,9 +1,4 @@
-"""Azure ML bridge for the Cutivanta AI baseline trainer.
-
-This module keeps the Azure-facing project as Cutivanta AI while allowing the
-previous training engine to run during the rebuild. The bridge configures data
-paths, output paths, short-run settings, and persistent artifact bundling.
-"""
+"""Run the offline Cutivanta demo or connect a separately supplied legacy trainer."""
 
 from __future__ import annotations
 
@@ -11,11 +6,12 @@ import argparse
 import importlib.util
 import os
 import sys
+import tempfile
 from pathlib import Path
 from types import ModuleType
 from typing import Any
 
-from cutivanta_ai.artifacts.survival_bundle import write_survival_bundle
+from survival_bundle import read_demo_checkpoint, write_survival_bundle
 
 
 EXPECTED_DATASET_FOLDERS = [
@@ -165,7 +161,7 @@ def configure_trainer(module: ModuleType, args: argparse.Namespace) -> Path:
     return output_root
 
 
-def install_survival_hook(module: ModuleType, output_root: Path) -> None:
+def install_survival_hook(module: ModuleType, output_root: Path, *, demo: bool) -> None:
     original_save = module.save_checkpoint_payload_atomic
 
     def save_and_bundle(payload: dict[str, Any], path: Path, logger: Any) -> str:
@@ -174,11 +170,11 @@ def install_survival_hook(module: ModuleType, output_root: Path) -> None:
             checkpoint_name = Path(path).stem
             result = write_survival_bundle(
                 output_root=output_root,
-                bundle_dir=output_root / "survival_bundles",
+                demo=demo,
                 bundle_name=f"cutivanta_{checkpoint_name}_artifacts.zip",
                 extra_manifest={
                     "trigger": "checkpoint_save",
-                    "checkpoint_path": str(path),
+                    "checkpoint_path": Path(path).resolve().relative_to(output_root).as_posix(),
                     "checkpoint_sha256": digest,
                 },
             )
@@ -189,6 +185,8 @@ def install_survival_hook(module: ModuleType, output_root: Path) -> None:
                 result.size_mb,
             )
         except Exception as exc:
+            if demo:
+                raise
             logger.warning("[CutivantaArtifacts] Bundle creation skipped: %s", exc)
         return digest
 
@@ -196,20 +194,37 @@ def install_survival_hook(module: ModuleType, output_root: Path) -> None:
 
 
 def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Run Cutivanta AI baseline training on Azure ML.")
-    parser.add_argument("--data-root", type=Path, required=True)
-    parser.add_argument("--output-root", type=Path, required=True)
-    parser.add_argument("--legacy-trainer", type=Path, default=Path("legacy/training/cutivanta_legacy_trainer.py"))
-    parser.add_argument("--epochs", type=int, default=2)
-    parser.add_argument("--batch-size", type=int, default=2)
-    parser.add_argument("--num-workers", type=int, default=2)
-    parser.add_argument("--image-size", type=int, default=320)
-    parser.add_argument("--detail-image-size", type=int, default=256)
-    parser.add_argument("--enable-cot-grounding", type=bool_arg, default=True)
-    parser.add_argument("--enable-fast-mode", type=bool_arg, default=False)
-    parser.add_argument("--biomedclip-text-device", default="cpu")
-    parser.add_argument("--resume-search-roots", type=Path, nargs="*", default=[])
-    return parser.parse_args()
+    parser = argparse.ArgumentParser(description=__doc__)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--demo", action="store_true", help="Train on generated images using Python alone.")
+    mode.add_argument("--data-root", type=Path, help="Dataset directory for the private trainer.")
+    parser.add_argument("--output-root", type=Path, help="Use a fresh directory for demo outputs.")
+    parser.add_argument("--epochs", type=int, help="Defaults to 8 for the demo and 2 for legacy training.")
+    legacy = parser.add_argument_group("Legacy training only (requires separate code and data)")
+    legacy.add_argument("--legacy-trainer", type=Path, default=Path("legacy/training/cutivanta_legacy_trainer.py"))
+    legacy.add_argument("--batch-size", type=int, default=2)
+    legacy.add_argument("--num-workers", type=int, default=2)
+    legacy.add_argument("--image-size", type=int, default=320)
+    legacy.add_argument("--detail-image-size", type=int, default=256)
+    legacy.add_argument("--enable-cot-grounding", type=bool_arg, default=True)
+    legacy.add_argument("--enable-fast-mode", type=bool_arg, default=False)
+    legacy.add_argument("--biomedclip-text-device", default="cpu")
+    legacy.add_argument("--resume-search-roots", type=Path, nargs="*", default=[])
+    args = parser.parse_args()
+    if args.epochs is None:
+        args.epochs = 8 if args.demo else 2
+    if args.epochs < 1:
+        parser.error("--epochs must be positive")
+    if args.demo:
+        if args.output_root is None:
+            args.output_root = Path(tempfile.mkdtemp(prefix="cutivanta-demo-"))
+        elif args.output_root.exists() and (
+            not args.output_root.is_dir() or any(args.output_root.iterdir())
+        ):
+            parser.error("Choose a new or empty --output-root for the demo.")
+    elif args.output_root is None or not args.legacy_trainer.is_file():
+        parser.error("Legacy training needs --output-root and a separate trainer file. Try --demo.")
+    return args
 
 
 def main() -> None:
@@ -217,23 +232,42 @@ def main() -> None:
     os.environ.setdefault("CUTIVANTA_AI_RESEARCH_ONLY", "true")
     os.environ.setdefault("CUTIVANTA_AI_CLINICIAN_REVIEW_REQUIRED", "true")
 
-    trainer = load_legacy_trainer(args.legacy_trainer)
-    output_root = configure_trainer(trainer, args)
-    install_survival_hook(trainer, output_root)
+    if args.demo:
+        import demo_trainer as trainer
 
+        output_root = args.output_root.resolve()
+        for folder in ("checkpoints", "logs"):
+            (output_root / folder).mkdir(parents=True, exist_ok=True)
+    else:
+        trainer = load_legacy_trainer(args.legacy_trainer)
+        output_root = configure_trainer(trainer, args)
+
+    original_save = trainer.save_checkpoint_payload_atomic
+    install_survival_hook(trainer, output_root, demo=args.demo)
+    completed = False
     try:
-        trainer.train()
+        if args.demo:
+            score = trainer.train(output_root, args.epochs)
+        else:
+            trainer.train()
+        completed = True
     finally:
-        result = write_survival_bundle(
-            output_root=output_root,
-            bundle_dir=output_root / "survival_bundles",
-            bundle_name="cutivanta_final_training_artifacts.zip",
-            extra_manifest={"trigger": "finalize"},
-        )
-        print(f"[CutivantaArtifacts] final_bundle={result.bundle_path}")
-        print(f"[CutivantaArtifacts] final_manifest={result.manifest_path}")
-        print(f"[CutivantaArtifacts] final_files={result.file_count}")
-        print(f"[CutivantaArtifacts] final_size_mb={result.size_mb:.2f}")
+        trainer.save_checkpoint_payload_atomic = original_save
+        # Preserve partial logs on legacy failure. Never report an incomplete demo as finished.
+        if completed or not args.demo:
+            result = write_survival_bundle(
+                output_root=output_root,
+                demo=args.demo,
+                bundle_name="cutivanta_final_training_artifacts.zip",
+                extra_manifest={"trigger": "finalize", "completed": completed},
+            )
+    if args.demo:
+        restored = read_demo_checkpoint(result.bundle_path)
+        if trainer.validation_accuracy(restored["weights"]) != score:
+            raise ValueError("Restored model did not reproduce the validation score")
+        print("Verified both file hashes and reproduced the synthetic validation score.")
+    print(f"Final bundle: {result.bundle_path}")
+    print(f"Manifest: {result.manifest_path}")
 
 
 if __name__ == "__main__":
